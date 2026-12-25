@@ -1219,3 +1219,45 @@ kbd {
 .button-row.center {
   justify-content: center;
 }
+
+/* ---------- drag & drop ---------- */
+
+.sq.own {
+  touch-action: none;
+}
+
+.pc.dragging-src {
+  opacity: 0.35;
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  transform: translate(-50%, -55%);
+  filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.45));
+}
+
+.drag-ghost .pc {
+  width: 100%;
+  height: 100%;
+  transition: none;
+}
+
+.sq.drag-over {
+  box-shadow: inset 0 0 0 3px rgba(255, 214, 120, 0.95);
+}
+
+/* ---------- right-click marks ---------- */
+
+.sq.mark-r {
+  background-image: linear-gradient(rgba(250, 65, 45, 0.45), rgba(250, 65, 45, 0.45));
+}
+
+.sq.mark-b {
+  background-image: linear-gradient(rgba(116, 155, 191, 0.5), rgba(116, 155, 191, 0.5));
+}
+
+.sq.mark-y {
+  background-image: linear-gradient(rgba(242, 177, 53, 0.5), rgba(242, 177, 53, 0.5));
+}
