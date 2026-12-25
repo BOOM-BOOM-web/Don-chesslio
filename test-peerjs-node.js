@@ -2,7 +2,7 @@
    peers can exchange a message over a WebRTC data channel. */
 process.on('unhandledRejection', (e) => { console.error('unhandled', e); process.exit(1); });
 
-const Peer = require('../docs/vendor/peerjs.min.js');
+const Peer = require('./peerjs.min.js');
 
 const ROOM = 'freechess-selftest-' + Math.random().toString(36).slice(2, 8);
 

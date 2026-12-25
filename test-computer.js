@@ -83,7 +83,7 @@ const { chromium } = require('playwright');
   await page4.close();
 
   // 6. Standalone file with inline Stockfish.
-  const page5 = await newPage('file://' + require('path').join(__dirname, '..', 'docs', 'offline.html'));
+  const page5 = await newPage('file://' + require('path').join(__dirname, 'offline.html'));
   await page5.selectOption('#modeSelect', 'computer');
   await page5.waitForTimeout(200);
   await page5.click('.sq[data-i="12"]');

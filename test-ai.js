@@ -1,7 +1,7 @@
 // Sanity check for the built-in fallback engine.
 global.window = {};
-require('../docs/engine.js');
-require('../docs/ai.js');
+require('./engine.js');
+require('./ai.js');
 const E = global.window.ChessEngine;
 const AI = global.window.ChessAI;
 

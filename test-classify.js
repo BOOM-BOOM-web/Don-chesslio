@@ -1,7 +1,7 @@
 /* Node unit test for ChessReview.classifyGame with synthetic evals. */
 global.window = {};
-require('../docs/engine.js');
-require('../docs/review.js');
+require('./engine.js');
+require('./review.js');
 const E = window.ChessEngine;
 const R = window.ChessReview;
 

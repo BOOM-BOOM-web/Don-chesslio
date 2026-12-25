@@ -1,6 +1,6 @@
 // Engine self-check: perft counts, SAN, en passant, castling, promotion, game end.
 global.window = {};
-require('../docs/engine.js');
+require('./engine.js');
 const E = global.window.ChessEngine;
 
 let failures = 0;

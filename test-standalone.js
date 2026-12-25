@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
   page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('CONSOLE ' + m.text()); });
 
-  await page.goto('file://' + require('path').join(__dirname, '..', 'docs', 'offline.html'), { waitUntil: 'load' });
+  await page.goto('file://' + require('path').join(__dirname, 'offline.html'), { waitUntil: 'load' });
   await page.waitForTimeout(300);
   console.log('standalone pieces:', await page.locator('.sq .pc').count());
   console.log('standalone title:', await page.title());
