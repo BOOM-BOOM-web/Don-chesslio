@@ -3,11 +3,11 @@
 # and regenerates the text-only loader variants. Keeps binary blobs out of
 # git while making builds reproducible.
 #
-# Usage: scripts/fetch-stockfish.sh [target-dir]
+# Usage: fetch-stockfish.sh [target-dir]
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-DIR="${1:-$here/../docs/stockfish/sf10}"
+DIR="${1:-$here}"
 mkdir -p "$DIR"
 
 BASE="https://raw.githubusercontent.com/nmrugg/stockfish.js/v10.0.2/src"

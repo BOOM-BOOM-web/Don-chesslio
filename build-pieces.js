@@ -1,9 +1,9 @@
-// Builds docs/pieces.js (window.PIECE_SVG) from the SVG files in pieces-src/.
+// Builds pieces.js (window.PIECE_SVG) from the SVG files in pieces-src/.
 const fs = require('fs');
 const path = require('path');
 
-const srcDir = path.join(__dirname, '..', 'pieces-src');
-const outFile = path.join(__dirname, '..', 'docs', 'pieces.js');
+const srcDir = path.join(__dirname, 'pieces-src');
+const outFile = path.join(__dirname, 'pieces.js');
 
 const ids = ['wK', 'wQ', 'wR', 'wB', 'wN', 'wP', 'bK', 'bQ', 'bR', 'bB', 'bN', 'bP'];
 const parts = [];
