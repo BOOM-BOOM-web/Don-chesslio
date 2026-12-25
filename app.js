@@ -77,6 +77,7 @@
     btnResign: document.getElementById('btnResign'),
     btnDraw: document.getElementById('btnDraw'),
     btnRematch: document.getElementById('btnRematch'),
+    btnPgn: document.getElementById('btnPgn'),
     offerModal: document.getElementById('offerModal'),
     offerText: document.getElementById('offerText'),
     offerAccept: document.getElementById('offerAccept'),
@@ -116,6 +117,10 @@
     offer: null,
     resignArmed: false,
     resignTimer: 0,
+    drag: null,
+    markDrag: null,
+    suppressClick: false,
+    marks: { arrows: new Map(), squares: new Map() },
     online: { connected: false, myColor: 'w', hostColor: 'w', minutes: 10 },
     review: {
       active: false,
@@ -183,6 +188,10 @@
     S.repKeys = [E.positionKey(S.game)];
     S.lastMove = null;
     S.uciMoves = [];
+    S.drag = null;
+    S.markDrag = null;
+    S.marks.arrows.clear();
+    S.marks.squares.clear();
 
     S.mode =
       els.modeSelect.value === 'computer'
@@ -218,14 +227,19 @@
 
   // ---------- selection & moves ----------
 
-  function selectSquare(i) {
-    S.selected = i;
-    S.targets = new Map();
+  function targetsFor(i) {
+    const map = new Map();
     for (const move of S.legal) {
       if (move.from !== i) continue;
-      if (!S.targets.has(move.to)) S.targets.set(move.to, []);
-      S.targets.get(move.to).push(move);
+      if (!map.has(move.to)) map.set(move.to, []);
+      map.get(move.to).push(move);
     }
+    return map;
+  }
+
+  function selectSquare(i) {
+    S.selected = i;
+    S.targets = targetsFor(i);
     sound('select');
     renderBoard();
   }
@@ -237,6 +251,10 @@
   }
 
   function onBoardClick(event) {
+    if (S.suppressClick) {
+      S.suppressClick = false;
+      return;
+    }
     if (S.review.active) return;
     if (S.over || S.pending || S.thinking) return;
     if (S.mode === 'computer' && S.game.turn !== S.humanColor) return;
@@ -288,6 +306,8 @@
     S.selected = -1;
     S.targets.clear();
     S.lastMove = { from: move.from, to: move.to };
+    S.marks.arrows.clear();
+    S.marks.squares.clear();
 
     const mover = move.piece.c;
     if (S.clock.enabled) {
@@ -497,6 +517,8 @@
         winner: null
       };
     }
+    els.btnDraw.textContent = 'Offer draw';
+    els.btnRematch.textContent = 'Rematch';
     sound('end');
     renderPanel();
   }
@@ -558,7 +580,9 @@
         newGame();
         break;
       case 'mv': {
+        if (S.over) break;
         if (S.review.active) exitReview();
+        hidePromo();
         const move = uciToMove(msg.uci);
         if (!move) {
           console.warn('bad remote move', msg.uci);
@@ -698,6 +722,279 @@
     setTimeout(() => {
       els.btnRematch.textContent = 'Rematch';
     }, 3000);
+  }
+
+  // ---------- PGN export ----------
+
+  function pgnDate() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '.' + pad(d.getMonth() + 1) + '.' + pad(d.getDate());
+  }
+
+  function playerName(color) {
+    if (S.mode === 'computer') return color === S.humanColor ? 'Player' : 'Computer';
+    return color === 'w' ? 'White' : 'Black';
+  }
+
+  function buildPgn() {
+    const result = S.over && S.status ? S.status.result : '*';
+    const tags = [
+      '[Event "Casual game"]',
+      '[Site "Free Chess"]',
+      '[Date "' + pgnDate() + '"]',
+      '[White "' + playerName('w') + '"]',
+      '[Black "' + playerName('b') + '"]',
+      '[Result "' + result + '"]'
+    ];
+    let text = tags.join('\n') + '\n\n';
+    let line = '';
+    const push = (token) => {
+      if (!line) line = token;
+      else if (line.length + 1 + token.length <= 80) line += ' ' + token;
+      else {
+        text += line + '\n';
+        line = token;
+      }
+    };
+    for (let i = 0; i < S.sans.length; i += 2) {
+      push(i / 2 + 1 + '.');
+      push(S.sans[i]);
+      if (S.sans[i + 1] !== undefined) push(S.sans[i + 1]);
+    }
+    push(result);
+    if (line) text += line + '\n';
+    return text;
+  }
+
+  function downloadPgn(text) {
+    const blob = new Blob([text], { type: 'application/x-chess-pgn' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'game-' + pgnDate() + '.pgn';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function exportPgn() {
+    if (!S.sans.length) return;
+    const text = buildPgn();
+    try {
+      await navigator.clipboard.writeText(text);
+      els.btnPgn.textContent = 'Copied!';
+    } catch (error) {
+      downloadPgn(text);
+      els.btnPgn.textContent = 'Saved!';
+    }
+    setTimeout(() => {
+      els.btnPgn.textContent = 'Export PGN';
+    }, 1500);
+  }
+
+  // ---------- drag & drop ----------
+
+  const DRAG_THRESHOLD = 5;
+  let dragOverEl = null;
+
+  function canInteract() {
+    if (S.review.active || S.over || S.pending || S.thinking) return false;
+    if (S.mode === 'computer' && S.game.turn !== S.humanColor) return false;
+    if (S.mode === 'online' && (!S.online.connected || S.game.turn !== S.humanColor)) return false;
+    return true;
+  }
+
+  function squareFromPoint(x, y) {
+    const rect = els.board.getBoundingClientRect();
+    if (!rect.width || !rect.height) return -1;
+    const col = Math.floor(((x - rect.left) / rect.width) * 8);
+    const row = Math.floor(((y - rect.top) / rect.height) * 8);
+    if (col < 0 || col > 7 || row < 0 || row > 7) return -1;
+    /* matches renderBoard(): display col/row -> board index (180 degrees when flipped) */
+    return S.flipped ? row * 8 + (7 - col) : (7 - row) * 8 + col;
+  }
+
+  function setDragOver(i) {
+    const el = i >= 0 ? els.board.querySelector('.sq[data-i="' + i + '"]') : null;
+    if (dragOverEl === el) return;
+    if (dragOverEl) dragOverEl.classList.remove('drag-over');
+    dragOverEl = el;
+    if (el) el.classList.add('drag-over');
+  }
+
+  function makeGhost(from) {
+    const piece = S.game.board[from];
+    const rect = els.board.getBoundingClientRect();
+    const ghost = document.createElement('div');
+    ghost.className = 'drag-ghost';
+    ghost.style.width = rect.width / 8 + 'px';
+    ghost.style.height = rect.height / 8 + 'px';
+    ghost.appendChild(pieceSvg(piece.c, piece.t, 'pc'));
+    document.body.appendChild(ghost);
+    const src = els.board.querySelector('.sq[data-i="' + from + '"] .pc');
+    if (src) src.classList.add('dragging-src');
+    return ghost;
+  }
+
+  function onBoardPointerDown(event) {
+    if (event.button === 2) {
+      beginMark(event);
+      return;
+    }
+    if (event.button !== 0) return;
+    if (!canInteract()) return;
+    const squareEl = event.target.closest('.sq');
+    if (!squareEl) return;
+    const i = Number(squareEl.dataset.i);
+    const piece = S.game.board[i];
+    if (!piece || piece.c !== S.game.turn) return;
+    S.drag = {
+      from: i,
+      targets: targetsFor(i),
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      ghost: null,
+      over: -1
+    };
+  }
+
+  function onPointerMove(event) {
+    if (S.drag && event.pointerId === S.drag.pointerId) {
+      const drag = S.drag;
+      if (!drag.moved) {
+        if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_THRESHOLD) return;
+        drag.moved = true;
+        drag.ghost = makeGhost(drag.from);
+      }
+      drag.ghost.style.left = event.clientX + 'px';
+      drag.ghost.style.top = event.clientY + 'px';
+      const over = squareFromPoint(event.clientX, event.clientY);
+      const valid = over >= 0 && drag.targets.has(over) ? over : -1;
+      if (valid !== drag.over) {
+        drag.over = valid;
+        setDragOver(valid);
+      }
+      return;
+    }
+    if (S.markDrag && event.pointerId === S.markDrag.pointerId) {
+      const to = squareFromPoint(event.clientX, event.clientY);
+      if (to !== S.markDrag.to) {
+        S.markDrag.to = to;
+        renderArrows();
+      }
+    }
+  }
+
+  function clearDragVisuals(drag) {
+    if (drag.ghost) drag.ghost.remove();
+    setDragOver(-1);
+    const src = els.board.querySelector('.pc.dragging-src');
+    if (src) src.classList.remove('dragging-src');
+  }
+
+  function onPointerUp(event) {
+    if (S.drag && event.pointerId === S.drag.pointerId) {
+      const drag = S.drag;
+      S.drag = null;
+      clearDragVisuals(drag);
+      if (!drag.moved) return; /* plain click — onBoardClick handles it */
+      S.suppressClick = true;
+      setTimeout(() => {
+        S.suppressClick = false;
+      }, 0);
+      if (!canInteract()) return;
+      const to = squareFromPoint(event.clientX, event.clientY);
+      const moves = to >= 0 ? S.legal.filter((m) => m.from === drag.from && m.to === to) : [];
+      if (moves.length) {
+        if (moves[0].promo) {
+          S.selected = drag.from;
+          S.targets = targetsFor(drag.from);
+          renderBoard();
+          openPromo(moves);
+        } else {
+          applyMove(moves[0]);
+        }
+      } else {
+        selectSquare(drag.from);
+      }
+      return;
+    }
+    if (S.markDrag && event.pointerId === S.markDrag.pointerId) endMark(event);
+  }
+
+  function onPointerCancel(event) {
+    if (S.drag && event.pointerId === S.drag.pointerId) {
+      const drag = S.drag;
+      S.drag = null;
+      clearDragVisuals(drag);
+      return;
+    }
+    if (S.markDrag && event.pointerId === S.markDrag.pointerId) {
+      S.markDrag = null;
+      renderArrows();
+    }
+  }
+
+  // ---------- right-click arrows & square marks ----------
+
+  const MARK_COLORS = { r: '#fa412d', b: '#749bbf', y: '#f2b135' };
+
+  function beginMark(event) {
+    const squareEl = event.target.closest('.sq');
+    if (!squareEl) return;
+    S.markDrag = {
+      from: Number(squareEl.dataset.i),
+      to: -1,
+      color: event.shiftKey ? 'y' : event.ctrlKey || event.altKey ? 'b' : 'r',
+      pointerId: event.pointerId
+    };
+    renderArrows();
+  }
+
+  function endMark(event) {
+    const md = S.markDrag;
+    S.markDrag = null;
+    if (!md) return;
+    const to = squareFromPoint(event.clientX, event.clientY);
+    if (to === md.from || to < 0) {
+      /* right-click without dragging: cycle the square's highlight */
+      const cur = S.marks.squares.get(md.from);
+      if (cur === md.color) S.marks.squares.delete(md.from);
+      else S.marks.squares.set(md.from, md.color);
+    } else {
+      const key = md.from + '-' + to;
+      if (S.marks.arrows.get(key) === md.color) S.marks.arrows.delete(key);
+      else S.marks.arrows.set(key, md.color);
+    }
+    refreshBoardView();
+  }
+
+  function drawUserMarks() {
+    if (S.markDrag && S.markDrag.to >= 0 && S.markDrag.to !== S.markDrag.from) {
+      els.arrows.appendChild(
+        arrowElements(
+          E.squareName(S.markDrag.from),
+          E.squareName(S.markDrag.to),
+          MARK_COLORS[S.markDrag.color],
+          0.5
+        )
+      );
+    }
+    for (const [key, color] of S.marks.arrows) {
+      const sep = key.indexOf('-');
+      els.arrows.appendChild(
+        arrowElements(
+          E.squareName(Number(key.slice(0, sep))),
+          E.squareName(Number(key.slice(sep + 1))),
+          MARK_COLORS[color],
+          0.9
+        )
+      );
+    }
   }
 
   // ---------- promotion ----------
@@ -1034,9 +1331,9 @@
     return [(col + 0.5) * 12.5, (row + 0.5) * 12.5];
   }
 
-  function arrowElements(fromUci, toUci, color, opacity) {
-    const [x1, y1] = squarePoint(fromUci.slice(0, 2));
-    const [x2, y2] = squarePoint(toUci.slice(2, 4));
+  function arrowElements(fromSq, toSq, color, opacity) {
+    const [x1, y1] = squarePoint(fromSq);
+    const [x2, y2] = squarePoint(toSq);
     const dx = x2 - x1;
     const dy = y2 - y1;
     const len = Math.hypot(dx, dy) || 1;
@@ -1081,20 +1378,24 @@
 
   function renderArrows() {
     els.arrows.innerHTML = '';
-    if (!S.review.active || !S.review.analysed) return;
-    const k = S.review.cursor;
-    if (k < 1) return;
-    const move = S.review.analysed.moves[k - 1];
-    if (!move) return;
-    const meta = R.meta(move.cls);
-    const GOOD = new Set(['best', 'brilliant', 'great', 'book', 'forced', 'excellent', 'good']);
-    /* best alternative underneath (drawn first), played move on top */
-    if (!GOOD.has(move.cls) && move.bestUci && move.bestUci !== move.uci) {
-      els.arrows.appendChild(arrowElements(move.bestUci.slice(0, 2), move.bestUci, '#81b64c', 0.85));
+    if (S.review.active && S.review.analysed) {
+      const k = S.review.cursor;
+      if (k >= 1) {
+        const move = S.review.analysed.moves[k - 1];
+        if (move) {
+          const meta = R.meta(move.cls);
+          const GOOD = new Set(['best', 'brilliant', 'great', 'book', 'forced', 'excellent', 'good']);
+          /* best alternative underneath (drawn first), played move on top */
+          if (!GOOD.has(move.cls) && move.bestUci && move.bestUci !== move.uci) {
+            els.arrows.appendChild(arrowElements(move.bestUci.slice(0, 2), move.bestUci.slice(2, 4), '#81b64c', 0.85));
+          }
+          if (meta) {
+            els.arrows.appendChild(arrowElements(move.uci.slice(0, 2), move.uci.slice(2, 4), meta.color, 0.9));
+          }
+        }
+      }
     }
-    if (meta) {
-      els.arrows.appendChild(arrowElements(move.uci.slice(0, 2), move.uci, meta.color, 0.9));
-    }
+    drawUserMarks();
   }
 
   // ---------- rendering ----------
@@ -1152,6 +1453,8 @@
       if (interactive && piece && piece.c === state.turn && !S.over) square.classList.add('own');
       if (interactive && S.selected === i) square.classList.add('sel');
       if (vs.lastMove && (vs.lastMove.from === i || vs.lastMove.to === i)) square.classList.add('last');
+      const mark = S.marks.squares.get(i);
+      if (mark) square.classList.add('mark-' + mark);
       if (checkSq === i) square.classList.add('check');
       if (interactive && S.targets.has(i)) {
         const isCapture = S.targets.get(i).some((m) => m.capture);
@@ -1253,6 +1556,7 @@
     renderCaptured();
     renderMoves();
     els.btnUndo.disabled = S.snapshots.length === 0;
+    els.btnPgn.disabled = !S.sans.length;
     const onlineLive = S.mode === 'online';
     els.btnUndo.hidden = onlineLive;
     els.btnResign.hidden = !(onlineLive && S.online.connected && !S.over);
@@ -1429,6 +1733,13 @@
   function bindEvents() {
     els.board.addEventListener('click', onBoardClick);
 
+    els.btnPgn.addEventListener('click', exportPgn);
+    els.board.addEventListener('contextmenu', (event) => event.preventDefault());
+    els.board.addEventListener('pointerdown', onBoardPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+
     els.btnNew.addEventListener('click', requestNewGame);
     els.btnUndo.addEventListener('click', undo);
     els.btnFlip.addEventListener('click', () => {
@@ -1572,6 +1883,11 @@
       if (event.key === 'Escape') {
         if (S.pending) cancelPromo();
         else if (S.review.active) exitReview();
+        else if (S.marks.arrows.size || S.marks.squares.size) {
+          S.marks.arrows.clear();
+          S.marks.squares.clear();
+          refreshBoardView();
+        }
         return;
       }
       const tag = (event.target.tagName || '').toLowerCase();
